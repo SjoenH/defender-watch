@@ -81,7 +81,9 @@ fn setup(_: &mut State, wake: rune::Waker) {
     }
     let wake_sampler = wake.clone();
     let wake_live = wake.clone();
+    let wake_past = wake.clone();
     std::thread::spawn(move || sampler::run(store().clone(), wake_sampler));
+    std::thread::spawn(move || recorder::follow(store().clone(), wake_past));
     std::thread::spawn(move || logstream::run(store().clone(), wake_live));
     std::thread::spawn(move || logstream::run_backfill(store().clone(), wake));
 }
@@ -115,6 +117,9 @@ fn main() {
         scenes: &[
             ("demo", |s| state::seed_demo(s)),
             ("performance", |s| { state::seed_demo(s); s.page = Page::Performance; }),
+            ("performance-day", |s| { state::seed_demo(s); s.page = Page::Performance; s.range = state::Range::Day; }),
+            ("performance-week", |s| { state::seed_demo(s); s.page = Page::Performance; s.range = state::Range::Week; }),
+            ("performance-month", |s| { state::seed_demo(s); s.page = Page::Performance; s.range = state::Range::Month; }),
             ("privacy", |s| { state::seed_demo(s); s.page = Page::Privacy; }),
             ("protection", |s| { state::seed_demo(s); s.page = Page::Protection; }),
             ("activity", |s| { state::seed_demo(s); s.page = Page::Activity; }),

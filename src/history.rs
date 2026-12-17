@@ -252,11 +252,9 @@ fn read_file(path: &Path, since: i64, out: &mut Vec<Row>) {
 
 /// Every row at or after `since` (epoch seconds), oldest first.
 pub fn read_since(dir: &Path, since: i64) -> Vec<Row> {
-    // A month file can hold rows up to a day older than its name says (time zones), so
-    // start a month early.
-    let (y, mo, ..) = local_parts(since, 0);
-    let (py, pmo) = if mo == 1 { (y - 1, 12) } else { (y, mo - 1) };
-    let first = format!("{py:04}-{pmo:02}");
+    // Files are named by local month; a day of slack covers any time zone.
+    let (y, mo, ..) = local_parts(since.saturating_sub(86_400), 0);
+    let first = format!("{y:04}-{mo:02}");
     let mut rows = vec![];
     for (month, path) in months(dir) {
         if month >= first {

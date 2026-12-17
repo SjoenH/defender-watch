@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use crate::classify::{Kind, KINDS};
 use crate::managed::Managed;
+use crate::summary::Past;
 use crate::timeline::Timeline;
 
 /// CPU samples kept for the chart: 300 at one per second is the past 5 minutes.
@@ -182,6 +183,8 @@ pub struct Snapshot {
     pub new_samples: Vec<CpuSample>,
     pub cpu_seconds: Option<f64>,
     pub peak_cpu: Option<f32>,
+    /// The recorded history, summed up, when it was (re)read.
+    pub past: Option<std::sync::Arc<Past>>,
     pub events: Vec<FeedEvent>,
     pub live_tallies: Option<[u64; KINDS]>,
     pub history_tallies: Option<[u64; KINDS]>,
@@ -241,11 +244,47 @@ pub struct StateFull {
     pub live_cpu: f32,
     /// The sidebar page on screen.
     pub page: Page,
+    /// The Performance page's range.
+    pub range: Range,
+    /// The recorded history, summed up; `None` until it has been read.
+    pub past: Option<std::sync::Arc<Past>>,
     pub timeline: Timeline,
     pub managed: Option<Managed>,
     pub explore: Explore,
     /// The Explore chart row's drawn width, points.
     pub explore_w: f32,
+}
+
+/// What the Performance page shows: the live 5 minutes, or a stretch of the history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Range {
+    Live,
+    Day,
+    Week,
+    Month,
+}
+
+impl Range {
+    pub const ALL: [Range; 4] = [Range::Live, Range::Day, Range::Week, Range::Month];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Range::Live => "Live",
+            Range::Day => "24 h",
+            Range::Week => "7 d",
+            Range::Month => "30 d",
+        }
+    }
+
+    /// The stretch of history, in the order of `Past::ranges`; `None` for live.
+    pub fn index(self) -> Option<usize> {
+        match self {
+            Range::Live => None,
+            Range::Day => Some(0),
+            Range::Week => Some(1),
+            Range::Month => Some(2),
+        }
+    }
 }
 
 /// Window lengths the Explore page offers, in minutes.
@@ -331,6 +370,8 @@ impl StateFull {
             system_cpu: 0.0,
             live_cpu: 0.0,
             page: Page::Overview,
+            range: Range::Live,
+            past: None,
             timeline: Timeline::default(),
             managed: None,
             explore: Explore::default(),
@@ -357,6 +398,10 @@ impl StateFull {
                 self.samples.pop_front();
             }
             self.samples.push_back(sample);
+            changed = true;
+        }
+        if let Some(past) = snap.past.take() {
+            self.past = Some(past);
             changed = true;
         }
         if let Some(cpu_seconds) = snap.cpu_seconds.take() {
@@ -527,7 +572,14 @@ pub fn seed_demo(s: &mut StateFull) {
         "<private> (redacted)".to_owned(),
     ].into();
     s.peak_cpu = s.samples.iter().map(|x| x.cpu).fold(0.0f32, f32::max);
+    let now = DEMO_NOW_MIN * 60;
+    let rows = crate::summary::demo_rows(now);
+    s.past = Some(std::sync::Arc::new(Past::build(&rows, now, crate::summary::Limits::for_cores(10))));
 }
+
+/// The demo's "now": Fri 20.11.2026 17:00 CET, in UTC epoch minutes, so snapshots are
+/// identical between runs.
+const DEMO_NOW_MIN: i64 = 29_918_880 + 16 * 60;
 
 /// A managed Mac as Intune sets one up: the profiles and what they allow.
 fn demo_managed() -> Managed {
@@ -576,8 +628,7 @@ fn demo_managed() -> Managed {
 /// 24 plausible hours: a quiet night, a working day with bursts, a directory-lookup storm,
 /// a behavior detection, and CPU for the last hour the app was open.
 fn demo_timeline() -> Timeline {
-    // A fixed "now" (Fri 20.11.2026 17:00 CET) keeps snapshots identical between runs.
-    let now = 29_918_880i64 + 16 * 60;
+    let now = DEMO_NOW_MIN;
     let mut tl = Timeline { offset_min: Some(60), ..Timeline::default() };
     let mut seed = 0x2545_f491u32;
     let mut rnd = move || {

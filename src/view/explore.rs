@@ -108,7 +108,7 @@ pub fn page(s: &State, t: Theme) -> El {
 
 // ── Toolbar ─────────────────────────────────────────────────────────────────────────────
 
-fn chip(key: String, label: String, on: bool, t: Theme) -> El {
+pub(crate) fn chip(key: String, label: String, on: bool, t: Theme) -> El {
     let accent = Tone::Neutral.color();
     row().key(key).h(28.0).px(10.0).radius(14.0).center_y().gap(6.0)
         .fill(if on { accent.alpha(0.18) } else { t.card })
@@ -435,7 +435,7 @@ fn chart(s: &State, t: Theme, bins: &[Bin], from: i64, to: i64, latest: i64) -> 
         ])
     } else {
         row().w_full().pl(AXIS_W + space::S2).child(
-            text("CPU is recorded only while this app is open; it fills in from now on.").font(type_::SECTION).color(t.text_secondary),
+            text("No CPU recorded for this stretch. The background job records it (defender-watch --install-notify); the window adds it while open.").font(type_::SECTION).color(t.text_secondary).wrap().min_w(0.0),
         )
     };
 

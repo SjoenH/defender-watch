@@ -7,10 +7,41 @@ use rune::{El, TextStyle, col, el, row, text};
 use super::words::{self, Reading, Tone, count, doing, rate};
 use super::{dot, panel};
 use crate::classify::Kind;
-use crate::state::{Backfill, Page, State};
+use crate::state::{Backfill, Page, Range, State};
+use crate::summary::duration;
 
 pub fn page(s: &State, t: Theme, r: &Reading) -> El {
-    col().w_full().gap(16.0).children([hero(r, t), tiles(s, r, t), activity(s, t)])
+    let mut page = col().w_full().gap(16.0).children([hero(r, t), tiles(s, r, t)]);
+    if let Some(line) = week_line(s) {
+        page = page.child(
+            row().key("week").w_full().px(space::S2).gap(space::S2).center_y().hover(t.hover).radius(8.0)
+                .on_press(|s: &mut State| {
+                    s.page = Page::Performance;
+                    s.range = Range::Week;
+                })
+                .children([
+                    text(line).font(type_::BODY).color(t.text_secondary).wrap().grow(1.0).min_w(0.0),
+                    text("›").font(TextStyle::new(15.0, 500.0)).color(t.text_secondary),
+                ]),
+        );
+    }
+    page.child(activity(s, t))
+}
+
+/// "Over the past 7 days, Defender used about 23% of one processor core, and your Mac was busy
+/// 6 times (41 min in all)." `None` without history.
+pub fn week_line(s: &State) -> Option<String> {
+    let week = s.past.as_deref()?.week()?;
+    let sum = &week.summary;
+    if sum.samples == 0 {
+        return None;
+    }
+    let busy = match sum.busy.len() {
+        0 => "and your Mac was never busy".to_owned(),
+        1 => format!("and your Mac was busy once ({})", duration(sum.busy_seconds())),
+        n => format!("and your Mac was busy {n} times ({} in all)", duration(sum.busy_seconds())),
+    };
+    Some(format!("Over the past 7 days, Defender used about {:.0}% of one processor core, {busy}.", sum.defender_avg))
 }
 
 fn hero(r: &Reading, t: Theme) -> El {

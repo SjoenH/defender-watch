@@ -337,6 +337,107 @@ pub fn bins(rows: &[Row], from: i64, to: i64, n: usize) -> Vec<Bin> {
     out
 }
 
+/// The history the window shows, summed up once a minute off the UI thread.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Past {
+    pub now: i64,
+    pub limits: Option<Limits>,
+    /// The past 24 hours, 7 days and 30 days.
+    pub ranges: Vec<Stretch>,
+    /// When the oldest row in the history was taken.
+    pub first: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stretch {
+    pub from: i64,
+    pub to: i64,
+    pub summary: Summary,
+    pub bins: Vec<Bin>,
+}
+
+/// The ranges as (seconds, columns): 10-minute columns for a day, hours for a week, 4 hours
+/// for 30 days.
+pub const STRETCHES: [(i64, usize); 3] = [(86_400, 144), (7 * 86_400, 168), (30 * 86_400, 180)];
+
+impl Past {
+    /// Rows oldest first, covering at least the longest stretch.
+    pub fn build(rows: &[Row], now: i64, limits: Limits) -> Past {
+        let ranges = STRETCHES
+            .iter()
+            .map(|(secs, n)| {
+                let from = now - secs;
+                let i = rows.partition_point(|r| r.t < from);
+                Stretch { from, to: now, summary: summarize(&rows[i..], limits), bins: bins(&rows[i..], from, now, *n) }
+            })
+            .collect();
+        Past { now, limits: Some(limits), ranges, first: rows.first().map(|r| r.t) }
+    }
+
+    pub fn week(&self) -> Option<&Stretch> {
+        self.ranges.get(1)
+    }
+}
+
+/// Thirty made-up working days for the demo and its screenshots: the Mac starts at 08:00 on
+/// weekdays with a boot storm, sleeps at night and at weekends, and has a few builds that
+/// keep it busy. Every 30 seconds, ending at `now`.
+pub fn demo_rows(now: i64) -> Vec<Row> {
+    let mut seed = 0x9e37_79b9u32;
+    let mut rnd = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed % 10_000) as f32 / 10_000.0
+    };
+    let offset = 60;
+    let mut rows = vec![];
+    let tops = ["Safari", "Mail", "WindowServer", "Xcode", "Slack"];
+    let first_day = (now + offset as i64 * 60).div_euclid(86_400) - 30;
+    for day in first_day..=first_day + 30 {
+        // Thursday is day 0 since the epoch; skip Saturdays and Sundays.
+        if matches!(day.rem_euclid(7), 2 | 3) {
+            continue;
+        }
+        let boot = day * 86_400 + 8 * 3600 - offset as i64 * 60 + (rnd() * 1200.0) as i64;
+        let storm = 150.0 + rnd() * 330.0;
+        let build_at = 3600 * (2 + (rnd() * 6.0) as u64);
+        let build_len = 120 + (rnd() * 900.0) as u64;
+        for up in (30..9 * 3600u64).step_by(30) {
+            let t = boot + up as i64;
+            if t > now {
+                break;
+            }
+            let (load, defender, top) = if up < 600 {
+                let k = up as f32 / 600.0;
+                (storm * (1.0 - k) * (k * 6.0).min(1.0) + 4.0, 180.0 * (1.0 - k) + 20.0, "loginwindow")
+            } else if (build_at..build_at + build_len).contains(&up) {
+                (24.0 + rnd() * 20.0, 45.0 + rnd() * 40.0, "rustc")
+            } else {
+                (2.0 + rnd() * 5.0, 8.0 + rnd() * 22.0, tops[(rnd() * tops.len() as f32) as usize % tops.len()])
+            };
+            let cpu = |share: f32| defender * share;
+            rows.push(Row {
+                t,
+                offset_min: offset,
+                uptime_s: up,
+                load1: load,
+                runnable: (load / 3.0) as u32 + 1,
+                defender_cpu: defender,
+                defender_mb: 1000.0 + rnd() * 80.0,
+                total_cpu: defender + load * 12.0 + rnd() * 60.0,
+                top_proc: top.to_owned(),
+                top_cpu: 20.0 + rnd() * 60.0,
+                power: "ac".to_owned(),
+                read_mb_s: Some(1.0 + rnd() * 6.0 + if up < 600 { 40.0 } else { 0.0 }),
+                groups: Some([cpu(0.45), cpu(0.4), cpu(0.1), 0.0, cpu(0.05)]),
+                source: "recorder".to_owned(),
+            });
+        }
+    }
+    rows
+}
+
 /// "2026-12-17 09:45".
 pub fn stamp(t: i64, offset_min: i32) -> String {
     let (y, mo, d, h, mi, _) = local_parts(t, offset_min);
@@ -356,6 +457,7 @@ pub fn duration(secs: i64) -> String {
     match secs {
         s if s < 60 => format!("{s} s"),
         s if s < 3600 => format!("{} min", (s + 30) / 60),
+        s if s >= 10 * 3600 => format!("{} h", (s + 1800) / 3600),
         s => {
             let m = (s + 30) / 60;
             if m % 60 == 0 { format!("{} h", m / 60) } else { format!("{} h {} min", m / 60, m % 60) }
@@ -558,6 +660,7 @@ mod tests {
         assert!(text.contains("BUSY PERIODS"));
         assert_eq!(duration(45), "45 s");
         assert_eq!(duration(3900), "1 h 5 min");
+        assert_eq!(duration(198 * 3600 + 60), "198 h");
         assert_eq!(short_stamp(days_from_civil(2026, 12, 17) * 86_400 + 8 * 3600, 60), "Thu 17.12 09:00");
     }
 }

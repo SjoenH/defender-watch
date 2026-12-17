@@ -187,6 +187,41 @@ fn power_source() -> Option<String> {
     }
 }
 
+/// For the window: read the past 30 days of history, sum it up for the Performance and
+/// Overview pages, and once fill the Timeline's CPU lane for the time before the window
+/// opened. Then follow what the recorder appends, once a minute.
+pub fn follow(store: std::sync::Arc<crate::state::Store>, wake: rune::Waker) {
+    const KEEP: i64 = 30 * 86_400;
+    let dir = history::dir();
+    let limits = Limits::here();
+    let opened = history::now();
+    let mut rows = history::read_since(&dir, opened - KEEP);
+
+    let cores = crate::summary::cores().max(1) as f32;
+    let mut timeline = crate::timeline::Timeline { offset_min: Some(history::local_offset_min(opened)), ..Default::default() };
+    // Only minutes before the window opened: from then on the live sampler fills them.
+    for r in rows.iter().filter(|r| r.t >= opened - 86_400 && r.t.div_euclid(60) < opened.div_euclid(60)) {
+        timeline.add_cpu(r.t.div_euclid(60), r.defender_cpu, r.total_cpu / cores);
+    }
+    loop {
+        let now = history::now();
+        let past = std::sync::Arc::new(crate::summary::Past::build(&rows, now, limits));
+        let seed = std::mem::take(&mut timeline);
+        store.publish(|snap| {
+            snap.past = Some(past);
+            if !seed.cpu.is_empty() {
+                snap.timeline.merge(seed);
+            }
+        });
+        wake();
+        std::thread::sleep(Duration::from_secs(60));
+        let newest = rows.last().map_or(now - KEEP, |r| r.t);
+        rows.extend(history::read_since(&dir, newest + 1));
+        let cut = rows.partition_point(|r| r.t < history::now() - KEEP);
+        rows.drain(..cut);
+    }
+}
+
 /// `--report [days]`: the history summed up, as text.
 pub fn report(days: i64) {
     let rows = history::read_since(&history::dir(), history::now() - days * 86_400);

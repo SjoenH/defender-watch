@@ -36,8 +36,9 @@ pub fn legend(label: &str, c: Color, t: Theme) -> El {
 }
 
 /// Time columns, one per sample (oldest first), each sample's segments stacked bottom-up in
-/// `colors` order, on one y-axis from 0 to `max` with gridlines at 0, ½ and the top.
-pub fn columns(key: &str, values: &[Vec<f32>], colors: &[Color], max: f32, t: Theme, label: impl Fn(f32) -> String) -> El {
+/// `colors` order, on one y-axis from 0 to `max` with gridlines at 0, ½ and the top; `ends`
+/// labels the time axis's two ends.
+pub fn columns(key: &str, values: &[Vec<f32>], colors: &[Color], max: f32, t: Theme, label: impl Fn(f32) -> String, ends: (&str, &str)) -> El {
     if values.is_empty() {
         return el().w_full().h(H).center().child(
             text("Waiting for the first readings…").font(type_::LABEL).color(t.text_secondary),
@@ -67,8 +68,8 @@ pub fn columns(key: &str, values: &[Vec<f32>], colors: &[Color], max: f32, t: Th
     col().w_full().gap(4.0).children([
         row().w_full().gap(space::S2).children([axis, plot]),
         row().w_full().pl(AXIS_W + space::S2).justify_between().children([
-            text("5 min ago").font(type_::SECTION).color(t.text_secondary),
-            text("now").font(type_::SECTION).color(t.text_secondary),
+            text(ends.0.to_owned()).font(type_::SECTION).color(t.text_secondary),
+            text(ends.1.to_owned()).font(type_::SECTION).color(t.text_secondary),
         ]),
     ])
 }
