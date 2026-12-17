@@ -23,6 +23,17 @@ pub enum Group {
 }
 
 impl Group {
+    /// The order of the history's per-group CPU columns.
+    pub fn index(self) -> usize {
+        match self {
+            Group::Defender => 0,
+            Group::SysExt => 1,
+            Group::Telemetry => 2,
+            Group::Dlp => 3,
+            Group::Intune => 4,
+        }
+    }
+
     pub fn color(self) -> rune::Color {
         use rune::oklch;
         match self {

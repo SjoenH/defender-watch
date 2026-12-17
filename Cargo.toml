@@ -7,6 +7,7 @@ description = "What Microsoft Defender and Intune are doing to your Mac, and wha
 repository = "https://github.com/SjoenH/defender-watch"
 
 [dependencies]
+libc = "0.2"
 serde_json = "1"
 sysinfo = "0.40"
 rune = { git = "https://github.com/anomalyco/rune", rev = "8fbc395190dbff430db9d9fc515bb6ac8cc7d13d", features = ["keys-overlay"] }

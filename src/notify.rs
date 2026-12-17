@@ -10,6 +10,9 @@
 //!
 //! On the first run it records what is already there without announcing it.
 //!
+//! The same job runs the recorder (`recorder`), which keeps the CPU and load history the
+//! window's Performance page and `--report` read.
+//!
 //! `--install-notify` writes a LaunchAgent that keeps `--notify` running at login;
 //! `--uninstall-notify` removes it.
 
@@ -54,6 +57,7 @@ pub fn run() {
         let _ = std::fs::create_dir_all(dir);
     }
     eprintln!("defender-watch --notify: watching ({} detections already seen)", seen.len());
+    std::thread::spawn(crate::recorder::run);
 
     let mdatp = Mdatp;
     let mut first = first_run;
@@ -165,7 +169,7 @@ pub fn install() {
     let _ = Command::new("launchctl").args(["bootout", &format!("{domain}/{LABEL}")]).stderr(Stdio::null()).status();
     match Command::new("launchctl").arg("bootstrap").arg(&domain).arg(&path).status() {
         Ok(s) if s.success() => {
-            println!("Installed: notifications on every new Defender detection.");
+            println!("Installed: notifications on every new Defender detection, and the CPU and load history.");
             println!("Agent: {}", path.display());
             println!("Log:   {}", log.display());
             if !pushover_conf().exists() {
@@ -180,5 +184,5 @@ pub fn uninstall() {
     let domain = format!("gui/{}", uid());
     let _ = Command::new("launchctl").args(["bootout", &format!("{domain}/{LABEL}")]).status();
     let _ = std::fs::remove_file(plist());
-    println!("Removed the notification agent.");
+    println!("Removed the background job. The history it recorded stays in {}.", crate::history::dir().display());
 }

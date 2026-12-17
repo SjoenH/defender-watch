@@ -14,7 +14,8 @@
 //! ```sh
 //! cargo run -p defender-watch                      # live on this Mac
 //! cargo run -p defender-watch -- --snap watch.png  # headless, seeded with demo data
-//! defender-watch --install-notify                  # push a notification on every new detection
+//! defender-watch --install-notify                  # background job: detections and history
+//! defender-watch --report 7                        # the past week's history, as text
 //! ```
 //!
 //! The app itself draws nothing but the state: `sampler` samples processes once a second,
@@ -22,6 +23,7 @@
 //! drains what arrived.
 
 mod classify;
+mod history;
 #[cfg(target_os = "macos")]
 mod logstream;
 mod managed;
@@ -30,8 +32,11 @@ mod mdatp;
 #[cfg(target_os = "macos")]
 mod notify;
 #[cfg(target_os = "macos")]
+mod recorder;
+#[cfg(target_os = "macos")]
 mod sampler;
 mod state;
+mod summary;
 mod timeline;
 mod view;
 
@@ -99,6 +104,11 @@ fn main() {
         Some("--notify") => return notify::run(),
         Some("--install-notify") => return notify::install(),
         Some("--uninstall-notify") => return notify::uninstall(),
+        Some("--report") => {
+            let days = std::env::args().nth(2).and_then(|d| d.parse().ok()).unwrap_or(14);
+            return recorder::report(days);
+        }
+        Some("--import") => return recorder::import(&std::env::args().skip(2).collect::<Vec<_>>()),
         _ => {}
     }
     rune::run(AppSpec::<State> {
