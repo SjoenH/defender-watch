@@ -1,11 +1,18 @@
-//! The one-second sampler: watches every Defender/Intune process's CPU, memory and disk I/O
-//! with `sysinfo`, keeps a rolling sample ring, and now and then asks `mdatp` for scans,
-//! threats and health.
+//! The one-second sampler: watches every Defender/Intune process's CPU and memory, and the
+//! startup disk's reads, keeps a rolling sample ring, and now and then asks `mdatp` for
+//! scans, threats and health.
+//!
+//! `sysinfo` finds the processes, but most of Defender runs as root, whose CPU and memory
+//! macOS shows only to root. `ps` may read them (it is setuid), so one `ps -p` for just the
+//! family's processes every other second supplies their CPU time and memory.
 
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sysinfo::{ProcessesToUpdate, System};
+use sysinfo::{DiskRefreshKind, Disks, ProcessesToUpdate, System};
 
 use crate::state::{CpuSample, Group, ProcRow, Snapshot, Store};
 
@@ -60,6 +67,9 @@ pub fn basename(path: &str) -> String {
     name.split(' ').next().unwrap_or(name).to_owned()
 }
 
+/// Ask `ps` for the root processes' CPU time every other second.
+const PS_EVERY: u64 = 2;
+
 /// Read what device management has installed every ten minutes.
 const MANAGED_EVERY: u64 = 600;
 
@@ -78,6 +88,10 @@ pub fn run(store: Arc<Store>, wake: rune::Waker) {
     let mut cpu_seconds = 0.0f64;
     let mut peak = 0.0f32;
     let mut tick = 0u64;
+    let mut times: HashMap<u32, f64> = HashMap::new();
+    let mut measured: HashMap<u32, (Option<f32>, f32)> = HashMap::new();
+    let mut last_ps = Instant::now();
+    let mut disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_io_usage()).ok();
     loop {
         std::thread::sleep(TICK);
         sys.refresh_cpu_usage();
@@ -87,15 +101,11 @@ pub fn run(store: Arc<Store>, wake: rune::Waker) {
         tick += 1;
 
         let mut rows: Vec<ProcRow> = vec![];
-        let mut cpu = 0.0f32;
-        let mut read = 0.0f32;
         for (pid, proc_) in sys.processes() {
             let exe = proc_.exe().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
             let name = proc_.name().to_string_lossy().to_lowercase();
             let Some((name, group)) = group_of(&format!("{exe} {name}")) else { continue };
             let usage = proc_.disk_usage();
-            cpu += proc_.cpu_usage();
-            read += usage.read_bytes as f32 / 1_048_576.0;
             rows.push(ProcRow {
                 pid: pid.as_u32(),
                 name,
@@ -106,6 +116,33 @@ pub fn run(store: Arc<Store>, wake: rune::Waker) {
                 write_mb_s: usage.written_bytes as f32 / 1_048_576.0,
             });
         }
+        // What sysinfo can't read (root's processes), ps can: CPU from the CPU time used
+        // since the last look, memory from the resident size. Every other second, since
+        // every process start is logged by Defender itself.
+        if tick % PS_EVERY == 1 {
+            let now = ps_times(&rows);
+            let ps_dt = last_ps.elapsed().as_secs_f64().max(0.1);
+            last_ps = Instant::now();
+            measured = now.iter().map(|(pid, (cpu_s, rss_kb))| {
+                let cpu = times.get(pid).map(|before| ((cpu_s - before).max(0.0) / ps_dt * 100.0) as f32);
+                (*pid, (cpu, (rss_kb / 1024.0) as f32))
+            }).collect();
+            times = now.iter().map(|(pid, (cpu_s, _))| (*pid, *cpu_s)).collect();
+        }
+        for row in rows.iter_mut() {
+            if let Some(&(cpu, mem_mb)) = measured.get(&row.pid) {
+                if let Some(cpu) = cpu {
+                    row.cpu = cpu;
+                }
+                row.mem_mb = mem_mb;
+            }
+        }
+        let cpu: f32 = rows.iter().map(|r| r.cpu).sum();
+        // The startup disk's reads: the whole Mac's, since Defender's own need root to see.
+        let read = disks.as_mut().map_or(0.0, |d| {
+            d.refresh_specifics(false, DiskRefreshKind::nothing().with_io_usage());
+            d.iter().find(|d| d.mount_point() == Path::new("/")).map_or(0.0, |d| d.usage().read_bytes as f32 / 1_048_576.0 / dt as f32)
+        });
         cpu_seconds += cpu as f64 * dt / 100.0;
         if cpu > peak {
             peak = cpu;
@@ -127,14 +164,35 @@ pub fn run(store: Arc<Store>, wake: rune::Waker) {
         // sampling cadence stays even.
         if tick == 1 {
             ask(&store, wake.clone(), Ask::Health);
-        } else if tick == 2 || tick % MANAGED_EVERY == 0 {
+        } else if tick == 2 || tick.is_multiple_of(MANAGED_EVERY) {
             ask(&store, wake.clone(), Ask::Managed);
-        } else if tick % SCAN_EVERY == 0 {
+        } else if tick.is_multiple_of(SCAN_EVERY) {
             ask(&store, wake.clone(), Ask::Scans);
-        } else if tick % THREAT_EVERY == 0 {
+        } else if tick.is_multiple_of(THREAT_EVERY) {
             ask(&store, wake.clone(), Ask::Threats);
         }
     }
+}
+
+/// CPU time (seconds) and resident memory (KB) of the given processes, from `ps`.
+fn ps_times(rows: &[ProcRow]) -> HashMap<u32, (f64, f64)> {
+    if rows.is_empty() {
+        return HashMap::new();
+    }
+    let pids: Vec<String> = rows.iter().map(|r| r.pid.to_string()).collect();
+    let Ok(out) = Command::new("ps").args(["-o", "pid=,time=,rss=", "-p", &pids.join(",")]).output() else {
+        return HashMap::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut f = line.split_whitespace();
+            let pid = f.next()?.parse().ok()?;
+            let cpu_s = crate::recorder::cpu_time(f.next()?)?;
+            let rss_kb = f.next()?.parse().ok()?;
+            Some((pid, (cpu_s, rss_kb)))
+        })
+        .collect()
 }
 
 fn ask(store: &Arc<Store>, wake: rune::Waker, what: Ask) {

@@ -81,7 +81,8 @@ impl Page {
 pub struct CpuSample {
     /// The watched family's CPU, in percent of one core.
     pub cpu: f32,
-    /// The family's disk read rate, MB/s, since the last sample.
+    /// The startup disk's read rate, MB/s, since the last sample (the whole Mac's:
+    /// Defender's own reads need root to see).
     pub read_mb_s: f32,
     /// The whole system's CPU, percent, for context.
     pub system_cpu: f32,
@@ -382,12 +383,11 @@ impl StateFull {
     /// Move what arrived into visible state; true when anything visible changed.
     pub fn absorb(&mut self, snap: &mut Snapshot) -> bool {
         let mut changed = false;
-        if let Some(rows) = snap.proc_rows.take() {
-            if rows != self.procs {
+        if let Some(rows) = snap.proc_rows.take()
+            && rows != self.procs {
                 self.procs = rows;
                 changed = true;
             }
-        }
         for sample in snap.new_samples.drain(..) {
             self.live_cpu = sample.cpu;
             self.system_cpu = sample.system_cpu;
@@ -404,12 +404,11 @@ impl StateFull {
             self.past = Some(past);
             changed = true;
         }
-        if let Some(cpu_seconds) = snap.cpu_seconds.take() {
-            if (cpu_seconds - self.cpu_seconds).abs() > f64::EPSILON {
+        if let Some(cpu_seconds) = snap.cpu_seconds.take()
+            && (cpu_seconds - self.cpu_seconds).abs() > f64::EPSILON {
                 self.cpu_seconds = cpu_seconds;
                 changed = true;
             }
-        }
         for event in snap.events.drain(..) {
             self.session[event.kind.index()] += event.count.max(1);
             self.live_seen = true;
@@ -428,12 +427,11 @@ impl StateFull {
             self.history = tallies;
             changed = true;
         }
-        if let Some(backfill) = snap.backfill.take() {
-            if self.backfill != backfill {
+        if let Some(backfill) = snap.backfill.take()
+            && self.backfill != backfill {
                 self.backfill = backfill;
                 changed = true;
             }
-        }
         if let Some(health) = snap.health.take() {
             self.health = health;
             changed = true;
@@ -450,12 +448,11 @@ impl StateFull {
             self.timeline.merge(std::mem::take(&mut snap.timeline));
             changed = true;
         }
-        if let Some(managed) = snap.managed.take() {
-            if self.managed.as_ref() != Some(&managed) {
+        if let Some(managed) = snap.managed.take()
+            && self.managed.as_ref() != Some(&managed) {
                 self.managed = Some(managed);
                 changed = true;
             }
-        }
         for destination in snap.destinations.drain(..) {
             if self.destinations.back() != Some(&destination) {
                 if self.destinations.len() >= 12 {
@@ -660,7 +657,7 @@ fn demo_timeline() -> Timeline {
                 Kind::Directory => if (now - 400..now - 370).contains(&m) { 14.0 } else { 0.15 * activity },
                 Kind::Auth => if day { 0.12 } else { 0.01 },
                 Kind::Mdm => if m % 480 == 0 { 3.0 } else { 0.0 },
-                Kind::Scan => if m == now - 900 { 2.0 } else { 0.0 },
+                Kind::Scan if m == now - 900 => { 2.0 },
                 _ => 0.0,
             };
             let n = (rate * (0.4 + 1.2 * rnd())).round() as u32;

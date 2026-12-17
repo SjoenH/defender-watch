@@ -85,7 +85,7 @@ fn live(s: &State, t: Theme) -> El {
         stat("stat-share", "Share of your Mac's work", pct(avg(&shares)),
             if busy.is_empty() { "on average, past 5 minutes".into() } else { format!("{} while your Mac was busy", pct(avg(&busy))) }),
         stat("stat-cpu", "Processor time used", format!("{} s", count(s.cpu_seconds as u64)), "since this window opened".into()),
-        stat("stat-disk", "Disk reads", format!("{:.1} MB/s", avg(&reads)), "on average, past 5 minutes".into()),
+        stat("stat-disk", "Disk reads", format!("{:.1} MB/s", avg(&reads)), "the whole Mac, past 5 minutes".into()),
     ]);
 
     let stacked: Vec<Vec<f32>> = split.iter().map(|(d, o, _)| vec![*d, *o]).collect();
@@ -100,7 +100,7 @@ fn live(s: &State, t: Theme) -> El {
         columns("share", &shares.iter().map(|v| vec![*v]).collect::<Vec<_>>(), &[defender_blue()], share_max, t, pct, ends));
 
     let read_max = nice(reads.iter().copied().fold(1.0, f32::max));
-    let disk = chart_card("chart-disk", "Disk reads by Defender", "megabytes per second", t, None,
+    let disk = chart_card("chart-disk", "Disk reads", "the whole Mac, megabytes per second", t, None,
         columns("disk", &reads.iter().map(|v| vec![*v]).collect::<Vec<_>>(), &[defender_blue()], read_max, t, |v| format!("{v:.1}"), ends));
 
     let mut page = col().w_full().gap(16.0).children([

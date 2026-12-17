@@ -100,11 +100,10 @@ fn read_prefs() -> BTreeMap<String, Value> {
         let path = entry.path();
         let Some(domain) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".plist")) else { continue };
         let Some(path_str) = path.to_str() else { continue };
-        if let Some(json) = run("/usr/bin/plutil", &["-convert", "json", "-o", "-", path_str]) {
-            if let Ok(value) = serde_json::from_str(&json) {
+        if let Some(json) = run("/usr/bin/plutil", &["-convert", "json", "-o", "-", path_str])
+            && let Ok(value) = serde_json::from_str(&json) {
                 prefs.insert(domain.to_owned(), value);
             }
-        }
     }
     prefs
 }

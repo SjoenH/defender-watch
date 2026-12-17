@@ -88,15 +88,14 @@ pub fn run(store: Arc<Store>, wake: rune::Waker) {
 
 /// One event in the feed, collapsed onto its neighbour when it repeats.
 fn push_event(snap: &mut Snapshot, mut event: FeedEvent) {
-    if let Some(last) = snap.events.last_mut() {
-        if last.kind == event.kind && last.key == event.key {
+    if let Some(last) = snap.events.last_mut()
+        && last.kind == event.kind && last.key == event.key {
             last.count += event.count.max(1);
             last.t = event.t.clone();
             last.detail = event.detail.clone();
             last.perf |= event.perf;
             return;
         }
-    }
     event.key.clear();
     snap.events.push(event);
     if snap.events.len() > crate::state::FEED {
@@ -138,7 +137,7 @@ pub fn run_backfill(store: Arc<Store>, wake: rune::Waker) {
         }
         lines += 1;
         // Stream as it grows, so the pages start talking early.
-        if lines % 8_000 == 0 {
+        if lines.is_multiple_of(8_000) {
             let t = tallies;
             let b = std::mem::take(&mut batch);
             store.publish(|snap| {
